@@ -7,8 +7,8 @@
   <style>
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
-    button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    button, select { padding: .4rem .8rem; font: inherit; }
+    select { display: block; margin: .5rem 0 1rem; }
   </style>
 </head>
 <body>
@@ -18,18 +18,76 @@
     <textarea id="message" rows="4"></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <p id="status" role="status"></p>
+  <section id="review" aria-label="Разбор заявки" hidden>
+    <label for="topic">Тема</label>
+    <select id="topic">
+      <option value="">Выберите тему</option>
+      <option value="delivery">Доставка</option>
+      <option value="pricing">Стоимость</option>
+      <option value="other">Другое</option>
+    </select>
+    <label for="draft">Черновик ответа</label>
+    <textarea id="draft" rows="4"></textarea>
+  </section>
   <script type="module">
     const form = document.querySelector("form");
-    const result = document.querySelector("#result");
+    const message = document.querySelector("#message");
+    const status = document.querySelector("#status");
+    const review = document.querySelector("#review");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+    let revision = 0;
+
+    function clearSuggestion(note, showEditor = false) {
+      topic.value = "";
+      draft.value = "";
+      review.hidden = !showEditor;
+      status.textContent = note;
+    }
+
+    function showManualReview() {
+      clearSuggestion("Нужен ручной разбор. Выберите тему и напишите ответ.", true);
+    }
+
+    message.addEventListener("input", () => {
+      revision++;
+      clearSuggestion("");
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      const current = ++revision;
+      const text = message.value.trim();
+      if (!text) {
+        clearSuggestion("Введите текст заявки.");
+        message.focus();
+        return;
+      }
+
+      clearSuggestion("Разбираем заявку…");
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        const data = await reply.json();
+        if (current !== revision) return;
+        if (reply.status === 400 && data?.status === "invalid_input") {
+          clearSuggestion("Введите текст заявки.");
+          message.focus();
+        } else if (reply.ok && data?.status === "ready") {
+          topic.value = data.topic;
+          draft.value = data.draft;
+          review.hidden = false;
+          status.textContent = "Черновик готов. Проверьте ответ.";
+        } else {
+          showManualReview();
+        }
+      } catch {
+        if (current === revision) showManualReview();
+      }
     });
   </script>
 </body>
